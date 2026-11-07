@@ -1,0 +1,20 @@
+# g4cmp_jax: the versions it was tested with (Python 3.12, Linux/WSL2).
+# The modified pyTDGL is in ./tdgl: do NOT `pip install tdgl` (if it is installed anyway, the folder's copy still
+# wins when the scripts run from here; test_bridge.py checks it).
+jax==0.11.2
+jaxlib==0.11.2
+klujax==0.5.0          # sparse direct Poisson solve on the CPU (on a GPU the scripts switch to "cg")
+numpy==2.2.6
+scipy==1.16.1
+matplotlib==3.10.5
+h5py==3.14.0
+meshpy==2025.1.1
+shapely==2.1.1
+pint==0.25
+numba==0.61.2
+tqdm==4.67.1
+cloudpickle==3.1.1
+joblib==1.5.1
+pytest==8.4.1
+# optional: ROOT hit files                 uproot==5.7.4
+# optional: NVIDIA GPU (CUDA 12)           pip install "jax[cuda12]==0.11.2"
