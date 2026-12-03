@@ -355,11 +355,12 @@ WSI_LIKE = WSI
 
 # The 4.7 nm W42Si58 film of Wang et al. 2025 (JINST 20 P12033), nominal values of the paper's 1D wire model
 # (examples/compact/wire_model_uq.py): T_c 1.85 K, T_b 0.8 K, R_sq 750 Ohm (room temperature) -> rho 352.5 uOhm cm;
-# D, N_0, r_c borrowed from the 3.4 nm film (Sidorova), tau_eph scaled as T^-3 to this T_c, tau_esc 100 ps
+# D, r_c borrowed from the 3.4 nm film (Sidorova), N_0 from the Einstein relation 1 / (e^2 rho D) with this film's rho
+# (as Sidorova obtained hers; 3.05e22 /(eV cm^3)), tau_eph scaled as T^-3 to this T_c, tau_esc 100 ps
 # (range 2-400 ps).
 WSI47 = KineticMaterial.dirty_limit(
     name="WSi 4.7 nm (Wang 2025)", T_c=1.85, T_b=0.8, d_nm=4.7, rho_uOhm_cm=750.0 * 4.7e-1, D_cm2_s=0.58,
-    N0_per_eV_cm3=5.3e22, r_c=1.7, tau_eph_ps=165.0 * (3.4 / 1.85) ** 3, tau_eph_at_K=1.85, p_eph=3.0, D_ph=1.0,
+    r_c=1.7, tau_eph_ps=165.0 * (3.4 / 1.85) ** 3, tau_eph_at_K=1.85, p_eph=3.0, D_ph=1.0,
     tau_esc_ps=100.0, density_g_cm3=14.2, atoms=(("W", 42), ("Si", 58)),
     note="device film of Wang 2025; only T_c, R_sq (room T) and d measured on it, the rest borrowed from WSI")
 
