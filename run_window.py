@@ -50,16 +50,19 @@ Pipeline
      config.json      physics configuration; a resume refuses to continue if it differs
   Exit codes: 0 = paused or done (message on stdout), 1 = error.
 
---bias: the bias current as a fraction of I_ref = K0 W / (3 sqrt 3) (run_event.py:266,298): the GL depairing
-current of the strip in pyTDGL units, at TDGL epsilon = 1. For wsi47, eps0 = min(1, T_c/T_b - 1) = 1 at the bath,
-so I_ref is the model strip's GL depairing current at the bath - NOT the measured switching current.
-(Checked 2026-11-12, run_window_vodo/scripts/current_check.py: the mid-strip current density of a settled run is
-4 I_b / (K0 W) in pyTDGL's J = Im(psi* grad psi) units, so bias 0.5 gives J = 2 / (3 sqrt 3), the UNIFORM GL
-depairing current density at eps = 1, not half of it. The modified TDGL at bias 0.5 (same convention) slowly
-collapses with no hits; at 0.45 it settles. See the report of that date before reading "0.5" as half.)
+Bias current: --ib-frac F (required, > 0): I_b = F x I_dep, the model's OWN uniform depairing current at the
+bath. I_ref = K0 W / (3 sqrt 3) (run_event.py:266,298); the terminal current enters as J = 4 I / (K0 W)
+(tdgl/solver/solver.py:251), so the uniform GL depairing density 2 / (3 sqrt 3) is I = 0.5 I_ref. kinetic (pyTDGL,
+eps = 1 at the bath): I_dep = 0.5 I_ref; vodolazov: I_dep = 0.5 I_ref x depairing_ratio(t_b). The startup printout
+gives I_b and I_dep in physical uA (device current x 1000 / xi_nm, the device being built in xi units labelled um;
+vodolazov also x physical_current_factor() = 1 / n_s(0), its J_0-unit currents belonging to n_s(T=0) = 0.3754,
+kinetic/vodolazov.py:149-163) and I_b / I_dep. Runs made before this change used --bias (I_b / I_ref) or --ib-ua
+(physical uA, no n_s factor): see the git history, commit 35f38a1 (the old vodolazov "9 uA" = --ib-frac 0.883).
+With no hits the modified TDGL at --ib-frac 1.0 slowly collapses and at 0.9 settles (checked 2026-11-12 with the old
+--bias 0.5 / 0.45).
 
---model vodolazov  (default --model kinetic: everything above, unchanged; its config.json/hash do not contain the
------------------   options below, so runs started before this option resume)
+--model vodolazov  (default --model kinetic: everything above; its config.json/hash do not contain the
+-----------------   options below)
   Vodolazov's two-temperature heat model (kinetic/vodolazov_heat.py) driving his modified TDGL
   (kinetic/vodolazov.py), through kinetic.coupled.run_coupled(stepper=<2T stepper>, tdgl="modified"), one segment
   per call, same window, frame, hit selection, mesh, segment length, settle time, checkpoint/resume logic.
@@ -74,7 +77,9 @@ collapses with no hits; at 0.45 it settles. See the report of that date before r
     D_e 58 nm^2/ps -> 0.4595 xi^2/tau_0         electron heat conduction k_s = D_e (pi^2 T_e/6) f_s; D BORROWED
     D_ph 1 nm^2/ps -> 0.0079 xi^2/tau_0         PLACEHOLDER (not measured), as in the kinetic run
     C_ph/C_e: r_c = 1.7 at T_c -> 0.318 at T_b  BORROWED (Sidorova fits); sets the Debye weight beta = 0.1077
-    N_0 5.3e22 /(eV cm^3)                       BORROWED; only in the eV conversion (energy unit c T_b xi^2 d)
+    N_0 3.05e22 /(eV cm^3)                      Einstein relation 1/(e^2 rho D) with this film's rho (MAT WSI47, since
+                                                2026-11-29; runs before that used 5.3e22); enters the eV conversion
+                                                (energy unit c T_b xi^2 d) and Joule eta
     Kaplan tau_0 = --tau0-ps (default 11805 ps, the kinetic run's pinned value) -> exchange 12 zeta(5) (T_e^5 -
                                                 T_ph^5) per Kaplan tau_0, i.e. a NORMAL-state tau_eph(T_c) =
                                                 pi^2 tau_0 / (360 zeta(5)) = 312 ps. The material's nominal
@@ -82,12 +87,10 @@ collapses with no hits; at 0.45 it settles. See the report of that date before r
                                                 --tau0-ps 38740 reproduces that instead (the "normal-state
                                                 calibration", primer 5.3). Default kept = kinetic run, comparable.
     tau_esc 100 ps                              wsi47 nominal (range 2-400 ps): GUESS
-    Joule eta 40.1, keepout 6 xi (contacts T_e = T_b), --radius 0.5 xi     same as the kinetic path
+    Joule eta 69.6 (40.1 with the old N_0), keepout 6 xi (contacts T_e = T_b), --radius 0.5 xi     same as the kinetic path
     E_s(T, Delta), f_s(T, Delta), Delta = 3.0624 |psi| k_B T_c, |psi|_eq(t_b) = 0.5538      BCS formulas, no input
-  --bias: I_b = bias x I_ref x depairing_ratio(t_b) = bias x 0.2907 I_ref: the same fraction of the MODEL'S OWN
-    uniform depairing current at the bath as --bias is for the kinetic path's pyTDGL at eps = 1
-    (kinetic.vodolazov.depairing_ratio, as the earlier non-kinetic smoke test). In physical current units the two
-    models differ (the modified model's n_s(T=0) = 0.375 in pyTDGL units, kinetic.vodolazov.physical_current_factor).
+  --ib-frac: I_dep = 0.5 I_ref x depairing_ratio(t_b) = 0.5 x 0.2907 I_ref (kinetic.vodolazov.depairing_ratio);
+    physical uA include the 1 / n_s(0) factor (see "Bias current" above).
   settle: --settle-ps of the modified TDGL at T_e = T_b everywhere with the bias, psi starting at |psi|_eq(t_b);
     then the 2T state is the bath equilibrium at the gap TDGL has (VH.equilibrium).
   --deposit phonon: each hit's full energy goes into the film-phonon energy u_ph (no (1 - chi): the 2T model has its
@@ -156,10 +159,9 @@ def parse():
     ap.add_argument("--tau0-ps", type=float, default=None,
                     help=f"pinned Kaplan tau_0, ps (default {TAU0_KAPLAN_WSI47_DE05} for wsi47 at dE 0.5)")
     ap.add_argument("--dE", type=float, default=0.5, help="kinetic energy bin, k_B T_c")
-    ap.add_argument("--bias", type=float, default=0.5, help="I_b / I_ref, I_ref = K0 W / (3 sqrt 3) (see doc)")
-    ap.add_argument("--ib-ua", type=float, default=None,
-                    help="bias current in PHYSICAL uA; overrides --bias. The device is built in xi units labelled um, so "
-                         "device current = physical uA x xi_nm/1000")
+    ap.add_argument("--ib-frac", type=float, required=True,
+                    help="I_b as a fraction of the model's own uniform depairing current at the bath (1 = 100 %%; "
+                         "> 0; see doc)")
     ap.add_argument("--ee", action="store_true",
                     help="e-e scattering on: the preset's tau_ee (wsi47 has none: 32 ps, the 0D test's value)")
     ap.add_argument("--settle-ps", type=float, default=20.0, help="TDGL time with the bias before t_start, ps")
@@ -184,7 +186,10 @@ def parse():
                     help="vodolazov --deposit electron only: fraction of each hit's energy put into the electrons")
     ap.add_argument("--vh-no-escape", action="store_true", help="vodolazov, tests only: phonon escape off")
     ap.add_argument("--vh-no-contacts", action="store_true", help="vodolazov, tests only: contact T_e = T_b rule off")
-    return ap.parse_args()
+    a = ap.parse_args()
+    if not a.ib_frac > 0:
+        ap.error(f"--ib-frac must be > 0 (got {a.ib_frac})")
+    return a
 
 
 def git_rev(path):
@@ -270,9 +275,8 @@ def build(a, mat, E_max):
     device = tdgl.Device("strip", layer=layer, film=film, terminals=[source, drain], length_units="um")
     device.make_mesh(max_edge_length=a.mesh, smooth=100)
     K0W = float((device.K0 * W * device.ureg("um")).to("uA").magnitude)
-    I_b = a.bias * K0W / (3 * np.sqrt(3))
-    if a.ib_ua is not None:                             # physical uA -> device units (lengths in xi labelled um)
-        I_b = a.ib_ua * xi / 1e3
+    I_dep = 0.5 * K0W / (3 * np.sqrt(3))                # pyTDGL uniform depairing current at eps = 1 (device units)
+    I_b = a.ib_frac * I_dep
     with tempfile.NamedTemporaryFile(suffix=".h5") as f:
         opts = tdgl.SolverOptions(solve_time=a.dt, dt_init=a.dt, dt_max=a.dt, adaptive=False, output_file=f.name,
                                   current_units="uA")
@@ -295,7 +299,7 @@ def build(a, mat, E_max):
     mh = hashlib.sha1(np.ascontiguousarray(sites).tobytes() + np.ascontiguousarray(device.triangles).tobytes())
     return dict(device=device, solver=solver, ops=ops, sites=sites, areas=areas, N=N, inner=inner, km=km,
                 stepper=stepper, units=units, eta=eta, I_b=I_b, K0W=K0W, W=W, L=L, backend=backend,
-                gamma=float(solver.gamma), u=float(solver.u), mub=jnp.asarray(solver.mu_boundary),
+                I_dep=float(I_dep), phys_factor=1.0, gamma=float(solver.gamma), u=float(solver.u), mub=jnp.asarray(solver.mu_boundary),
                 mesh_hash=mh.hexdigest(), tauK_repo=float(tauK_repo), tau_ee0=tau_ee0)
 
 
@@ -355,9 +359,8 @@ def build_vodolazov(a, mat):
     K0W = float((device.K0 * W * device.ureg("um")).to("uA").magnitude)
     tb = mat.Tb
     dep_ratio = VZ.depairing_ratio(tb)                  # modified model's depairing current / pyTDGL's at eps = 1
-    I_b = a.bias * K0W / (3 * np.sqrt(3)) * dep_ratio
-    if a.ib_ua is not None:                             # physical uA -> device units (lengths in xi labelled um)
-        I_b = a.ib_ua * xi / 1e3
+    I_dep = 0.5 * K0W / (3 * np.sqrt(3)) * dep_ratio    # the model's own uniform depairing current (device units)
+    I_b = a.ib_frac * I_dep
     with tempfile.NamedTemporaryFile(suffix=".h5") as f:
         opts = tdgl.SolverOptions(solve_time=a.dt, dt_init=a.dt, dt_max=a.dt, adaptive=False, output_file=f.name,
                                   current_units="uA")
@@ -377,7 +380,7 @@ def build_vodolazov(a, mat):
     mh = hashlib.sha1(np.ascontiguousarray(sites).tobytes() + np.ascontiguousarray(device.triangles).tobytes())
     return dict(device=device, solver=solver, ops=ops, sites=sites, areas=areas, N=N, inner=inner, km=km,
                 stepper=stepper, units=units, eta=eta, I_b=I_b, K0W=K0W, W=W, L=L, backend=backend,
-                u=float(solver.u), mub=jnp.asarray(solver.mu_boundary), mesh_hash=mh.hexdigest(),
+                I_dep=float(I_dep), phys_factor=float(VZ.physical_current_factor()), u=float(solver.u), mub=jnp.asarray(solver.mu_boundary), mesh_hash=mh.hexdigest(),
                 tauK_repo=float(tauK_repo), dep_ratio=float(dep_ratio), p0=float(VZ.equilibrium_abs_psi(tb)))
 
 
@@ -452,8 +455,6 @@ def main_vodolazov(a, t_wall0, out, stop_flag, mat, kTc_meV):
     a.ec_mev = ec_given
     drop = RESUMABLE + ("ec_mev", "ee", "gamma")                          # not used by this path
     cfg = {k: v for k, v in vars(a).items() if k not in drop}
-    if cfg.get("ib_ua") is None:
-        cfg.pop("ib_ua", None)                                            # unset: same config/hash as before
     cfg.update(E_max_grid=VODO_EMAX, parquet=str(Path(a.parquet).resolve()), n_hits_window=int(len(hits["t_ps"])),
                E_window_eV=float(hits["E_meV"].sum() / 1e3))
     cfg_hash = hashlib.sha1(json.dumps(cfg, sort_keys=True).encode()).hexdigest()
@@ -514,15 +515,13 @@ def main_vodolazov(a, t_wall0, out, stop_flag, mat, kTc_meV):
               f"{np.pi**2 * a.tau0_ps / (360 * VH.ZETA5):.1f} ps; D_e {float(km.D_e):.4g} xi^2/tau_0, "
               f"D_ph {float(km.D_ph):.4g} xi^2/tau_0, tau_esc {tau_esc * tau:.1f} ps{' (OFF)' if not esc_on else ''}, "
               f"C_ph/C_e(T_b) {mat.ratio_ph_e_bath:.4f} (beta {km.g.beta:.5g}); contacts "
-              f"{'OFF' if a.vh_no_contacts else 'T_e = T_b'}; bias {a.bias} x I_dep,mod(t_b) = {a.bias} x "
-              f"{S['dep_ratio']:.4f} I_ref = {S['I_b']:.4g} (device units); Joule eta {S['eta']:.3g}; deposit "
+              f"{'OFF' if a.vh_no_contacts else 'T_e = T_b'}; I_b = {S['I_b'] / S['I_dep']:.4f} x I_dep,mod(t_b), "
+              f"I_dep,mod = 0.5 x {S['dep_ratio']:.4f} I_ref; I_b = {S['I_b']:.4g} (device units); Joule eta {S['eta']:.3g}; deposit "
               f"{a.deposit}{f' (e_frac {a.e_frac})' if a.deposit == 'electron' else ''}, Gaussian radius {a.radius} xi")
     print(header, flush=True)
     _s = 1e3 / mat.xi_nm                                                  # device current -> physical uA
-    _iref = S['K0W'] / (3 * np.sqrt(3)) * _s
-    print(f"bias in physical units: I_b = {S['I_b'] * _s:.3f} uA; pyTDGL uniform depairing (eps = 1) = "
-          f"{0.5 * _iref:.2f} uA" + (f"; modified-TDGL depairing at t_b = {0.5 * _iref * S['dep_ratio']:.2f} uA"
-          if 'dep_ratio' in S else ""), flush=True)
+    print(f"bias: I_b = {S['I_b'] * _s * S['phys_factor']:.3f} uA, I_dep = {S['I_dep'] * _s * S['phys_factor']:.3f} uA "
+          f"(physical), I_b / I_dep = {S['I_b'] / S['I_dep']:.4f}", flush=True)
     print(f"window: strip {a.strip}, x0 {a.x0_nm} nm, {a.width_nm} x {a.length_nm} nm; {len(hits['t_ps'])} hits "
           f"(no split), {hits['E_meV'].sum() / 1e3:.3f} eV from t >= {a.t_start_ps} ps; in [{a.t_start_ps}, "
           f"{a.t_end_ps}) ps: {np.sum(hits['t_ps'] < a.t_end_ps)} hits, "
@@ -757,10 +756,8 @@ def main():
 
     hits = prepare_hits(a, kTc_meV)
     E_max = emax_rule(hits, kTc_meV, a.dE)
-    # the --model vodolazov options are left out, so the kinetic config (and its hash) is the one earlier runs wrote
+    # the --model vodolazov options are left out of the kinetic config (and its hash)
     cfg = {k: v for k, v in vars(a).items() if k not in RESUMABLE + VODO_ONLY}
-    if cfg.get("ib_ua") is None:
-        cfg.pop("ib_ua", None)                                            # unset: same config/hash as before
     cfg.update(E_max=E_max, parquet=str(Path(a.parquet).resolve()), n_hits_window=int(len(hits["t_ps"])),
                E_window_eV=float(hits["E_meV"].sum() / 1e3))
     cfg_hash = hashlib.sha1(json.dumps(cfg, sort_keys=True).encode()).hexdigest()
@@ -804,13 +801,12 @@ def main():
               f"{S['backend']}, {ndev} devices ({SP.collision_strategy()}); grid dE {a.dE} E_max {E_max} -> "
               f"{km.g.E.shape[0]}+{km.g.Om.shape[0]} bins; Kaplan tau_0 pinned {a.tau0_ps:.3f} ps (repo calibration "
               f"on this grid: {S['tauK_repo']:.3f} ps); tau_ee {'off' if S['tau_ee0'] is None else f'{S['tau_ee0'] * tau:.1f} ps'}; "
-              f"bias {a.bias} I_ref = {S['I_b']:.4g} (device units); Joule eta {S['eta']:.3g}")
+              f"I_b = {S['I_b'] / S['I_dep']:.4f} x I_dep (pyTDGL, eps = 1) = {S['I_b']:.4g} (device units); "
+              f"Joule eta {S['eta']:.3g}")
     print(header, flush=True)
     _s = 1e3 / mat.xi_nm                                                  # device current -> physical uA
-    _iref = S['K0W'] / (3 * np.sqrt(3)) * _s
-    print(f"bias in physical units: I_b = {S['I_b'] * _s:.3f} uA; pyTDGL uniform depairing (eps = 1) = "
-          f"{0.5 * _iref:.2f} uA" + (f"; modified-TDGL depairing at t_b = {0.5 * _iref * S['dep_ratio']:.2f} uA"
-          if 'dep_ratio' in S else ""), flush=True)
+    print(f"bias: I_b = {S['I_b'] * _s * S['phys_factor']:.3f} uA, I_dep = {S['I_dep'] * _s * S['phys_factor']:.3f} uA "
+          f"(physical), I_b / I_dep = {S['I_b'] / S['I_dep']:.4f}", flush=True)
     print(f"window: strip {a.strip}, x0 {a.x0_nm} nm, {a.width_nm} x {a.length_nm} nm; {len(hits['t_ps'])} hits "
           f"({hits['N_split'].sum():.0f} phonons after R1 at E_c {a.ec_mev} meV), {hits['E_meV'].sum() / 1e3:.3f} eV "
           f"from t >= {a.t_start_ps} ps; in [{a.t_start_ps}, {a.t_end_ps}) ps: "
