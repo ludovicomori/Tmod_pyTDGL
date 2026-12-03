@@ -65,6 +65,81 @@ def run_label(name):
     return dep, bias, lab
 
 
+def load_timeseries(run_dir):
+    return np.genfromtxt(os.path.join(run_dir, "timeseries.csv"), delimiter=",", names=True)
+
+
+def load_mesh(run_dir):
+    m = np.load(os.path.join(run_dir, "mesh.npz"))
+    return {k: m[k] for k in m.files}
+
+
+def snap_files(run_dir, every=1):
+    return sorted(glob.glob(os.path.join(run_dir, "snaps", "seg_*.npz")))[::every]
+
+
+def load_snap(path):
+    s = np.load(path)
+    return {k: s[k] for k in s.files}
+
+
+def make_triangulation(mesh):
+    xi = float(mesh["xi_nm"])
+    x, y = mesh["sites"].T * xi
+    return mtri.Triangulation(x, y, mesh["triangles"])
+
+
+def face_values(mesh, v):
+    """Per-triangle value = mean of its three vertex values (flat shading)."""
+    return v[mesh["triangles"]].mean(axis=1)
+
+
+# --------------------------------------------------------------------------- metrics
+def normal_width_series(run_dir, every=4, band_xi=2.0, contact_excl_xi=12.0,
+                        thresh_rel=0.1, full_width=0.95):
+    """Normal-width fraction vs time.
+
+    For each snapshot: sites with psi2 < thresh_rel * psi2_ref are normal, where
+    psi2_ref is the median interior psi2 of the *first* snapshot (the
+    pre-hit superconducting state; a per-snapshot median collapses to ~0 once
+    most of the window is normal).  The interior (y more than contact_excl_xi
+    from either contact) is cut into bands of band_xi along y; in each band the
+    area-weighted fraction of normal sites is the 'normal width fraction'.  The
+    returned value is the max over bands.
+
+    Returns dict(t_ps, wfrac, y_band_nm, t_full) where t_full is the first time
+    wfrac >= full_width (NaN if never).
+    """
+    mesh = load_mesh(run_dir)
+    xi = float(mesh["xi_nm"])
+    x, y = mesh["sites"].T
+    area = mesh["areas"]
+    ymax = y.max()
+    interior = (y > contact_excl_xi) & (y < ymax - contact_excl_xi)
+    edges = np.arange(contact_excl_xi, ymax - contact_excl_xi + 1e-9, band_xi)
+    band = np.digitize(y, edges) - 1
+    nb = len(edges) - 1
+    ok = interior & (band >= 0) & (band < nb)
+    b, a = band[ok], area[ok]
+    a_band = np.bincount(b, weights=a, minlength=nb)
+
+    files = snap_files(run_dir, every)
+    psi_ref = np.median(load_snap(snap_files(run_dir)[0])["psi2"][ok])
+    t, w, yb = [], [], []
+    for f in files:
+        s = load_snap(f)
+        normal = s["psi2"][ok] < thresh_rel * psi_ref
+        frac_b = np.bincount(b, weights=a * normal, minlength=nb) / np.maximum(a_band, 1e-30)
+        i = int(np.argmax(frac_b))
+        t.append(float(s["t_ps"]))
+        w.append(frac_b[i])
+        yb.append(0.5 * (edges[i] + edges[i + 1]) * xi)
+    t, w = np.array(t), np.array(w)
+    hit = np.nonzero(w >= full_width)[0]
+    return {"t_ps": t, "wfrac": w, "y_band_nm": np.array(yb),
+            "t_full": t[hit[0]] if len(hit) else np.nan, "psi2_ref": psi_ref}
+
+
 def first_crossing(t, v, thr):
     i = np.nonzero(v >= thr)[0]
     return t[i[0]] if len(i) else np.nan
