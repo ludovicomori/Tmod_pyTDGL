@@ -358,9 +358,13 @@ WSI_LIKE = WSI
 # D, r_c borrowed from the 3.4 nm film (Sidorova), N_0 from the Einstein relation 1 / (e^2 rho D) with this film's rho
 # (as Sidorova obtained hers; 3.05e22 /(eV cm^3)), tau_eph scaled as T^-3 to this T_c, tau_esc 100 ps
 # (range 2-400 ps).
+# C_ph/C_e at T_c (r_c): Sidorova's fitted C_e/C_ph = 0.86-1.1 at 2.65 K (her 3.4 nm film, PRB 97 184512) carried to
+# THIS film at T_c = 1.85 K: C_e scales with N_0 (3.05/5.3) and C_e/C_ph as T^-2 ((2.65/1.85)^2), so
+# C_e/C_ph(T_c) = 0.98 x 0.5755 x 2.052 = 1.16 (1.0-1.3), r_c = 0.864. (Before 2026-12-03: r_c = 1.7 copied from WSI.)
+# Variation: Vodolazov 2017's Debye-calculated 5.65 carried the same way, C_e/C_ph ~ 11 (r_c ~ 0.09).
 WSI47 = KineticMaterial.dirty_limit(
     name="WSi 4.7 nm (Wang 2025)", T_c=1.85, T_b=0.8, d_nm=4.7, rho_uOhm_cm=750.0 * 4.7e-1, D_cm2_s=0.58,
-    r_c=1.7, tau_eph_ps=165.0 * (3.4 / 1.85) ** 3, tau_eph_at_K=1.85, p_eph=3.0, D_ph=1.0,
+    r_c=0.864, tau_eph_ps=165.0 * (3.4 / 1.85) ** 3, tau_eph_at_K=1.85, p_eph=3.0, D_ph=1.0,
     tau_esc_ps=100.0, density_g_cm3=14.2, atoms=(("W", 42), ("Si", 58)),
     note="device film of Wang 2025; only T_c, R_sq (room T) and d measured on it, the rest borrowed from WSI")
 
