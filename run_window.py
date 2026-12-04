@@ -81,7 +81,7 @@ With no hits the modified TDGL at --ib-frac 1.0 slowly collapses and at 0.9 sett
                                                 (wsi47: 1 nm^2/ps = 0.0079 xi^2/tau_0, a PLACEHOLDER) in the 2T
                                                 stepper only (km.D_ph; the material, Joule eta, units are untouched).
                                                 Runs before 2026-12-03 used 1 nm^2/ps.
-    C_ph/C_e: r_c = 1.7 at T_c -> 0.318 at T_b  BORROWED (Sidorova fits); sets the Debye weight beta = 0.1077
+    C_ph/C_e: r_c = 0.864 at T_c -> 0.162 at T_b  Sidorova fit carried to this film (MAT WSI47); sets the Debye weight
     N_0 3.05e22 /(eV cm^3)                      Einstein relation 1/(e^2 rho D) with this film's rho (MAT WSI47, since
                                                 2026-11-29; runs before that used 5.3e22); enters the eV conversion
                                                 (energy unit c T_b xi^2 d) and Joule eta
@@ -191,7 +191,7 @@ def parse(argv=None):
     ap.add_argument("--strip", type=int, required=True)
     ap.add_argument("--x0-nm", type=float, required=True, help="window centre along the strip (global x), nm")
     ap.add_argument("--length-nm", type=float, default=1000.0, help="window length along the strip, nm")
-    ap.add_argument("--width-nm", type=float, default=1500.0, help="window width across (default: the full strip)")
+    ap.add_argument("--width-nm", type=float, default=1000.0, help="window width across (default: the full 1 um strip of the 4.7 nm device)")
     ap.add_argument("--across-c-nm", type=float, default=0.0,
                     help="window centre across, in y_local (only for windows narrower than the strip, e.g. tests)")
     ap.add_argument("--t-start-ps", type=float, default=0.0, help="window start (proton time), ps")

@@ -365,7 +365,7 @@ WSI_LIKE = WSI
 WSI47 = KineticMaterial.dirty_limit(
     name="WSi 4.7 nm (Wang 2025)", T_c=1.85, T_b=0.8, d_nm=4.7, rho_uOhm_cm=750.0 * 4.7e-1, D_cm2_s=0.58,
     r_c=0.864, tau_eph_ps=165.0 * (3.4 / 1.85) ** 3, tau_eph_at_K=1.85, p_eph=3.0, D_ph=1.0,
-    tau_esc_ps=100.0, density_g_cm3=14.2, atoms=(("W", 42), ("Si", 58)),
+    tau_esc_ps=100.0, density_g_cm3=10.5, atoms=(("W", 42), ("Si", 58)),   # 10.5: Si-rich estimate (14.2 was W5Si3)
     note="device film of Wang 2025; only T_c, R_sq (room T) and d measured on it, the rest borrowed from WSI")
 
 PRESETS = {"nbn_like": NBN_LIKE, "wsi": WSI, "wsi_like": WSI, "wsi47": WSI47}
