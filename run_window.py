@@ -48,6 +48,7 @@ Pipeline
      hits.csv         the prepared hit table (strip frame, split, units, segment index)
      run_args.txt     args + git revisions + parquet path on first start; one line per restart
      config.json      physics configuration; a resume refuses to continue if it differs
+     summary.json     vodolazov only, at the end of the run (see "summary.json" below)
   Exit codes: 0 = paused or done (message on stdout), 1 = error.
 
 Bias current: --ib-frac F (required, > 0): I_b = F x I_dep, the model's OWN uniform depairing current at the
@@ -75,17 +76,23 @@ With no hits the modified TDGL at --ib-frac 1.0 slowly collapses and at 0.9 sett
                                                 prefactor would give another absolute time unit - model choice)
     gamma                                       unused (modified TDGL is pyTDGL's scheme at gamma = 0)
     D_e 58 nm^2/ps -> 0.4595 xi^2/tau_0         electron heat conduction k_s = D_e (pi^2 T_e/6) f_s; D BORROWED
-    D_ph 1 nm^2/ps -> 0.0079 xi^2/tau_0         PLACEHOLDER (not measured), as in the kinetic run
+    D_ph = --d-ph-nm2-ps (default 0)            nominal 0: Vodolazov 2017 neglects in-plane phonon diffusion (p.10;
+                                                RISQTutorial docs/nominal_setup.md). Overrides the material's D_ph
+                                                (wsi47: 1 nm^2/ps = 0.0079 xi^2/tau_0, a PLACEHOLDER) in the 2T
+                                                stepper only (km.D_ph; the material, Joule eta, units are untouched).
+                                                Runs before 2026-12-03 used 1 nm^2/ps.
     C_ph/C_e: r_c = 1.7 at T_c -> 0.318 at T_b  BORROWED (Sidorova fits); sets the Debye weight beta = 0.1077
     N_0 3.05e22 /(eV cm^3)                      Einstein relation 1/(e^2 rho D) with this film's rho (MAT WSI47, since
                                                 2026-11-29; runs before that used 5.3e22); enters the eV conversion
                                                 (energy unit c T_b xi^2 d) and Joule eta
-    Kaplan tau_0 = --tau0-ps (default 11805 ps, the kinetic run's pinned value) -> exchange 12 zeta(5) (T_e^5 -
-                                                T_ph^5) per Kaplan tau_0, i.e. a NORMAL-state tau_eph(T_c) =
-                                                pi^2 tau_0 / (360 zeta(5)) = 312 ps. The material's nominal
-                                                tau_eph(T_c) is 1024 ps (165 ps (3.4/1.85)^3, a SCALED GUESS);
-                                                --tau0-ps 38740 reproduces that instead (the "normal-state
-                                                calibration", primer 5.3). Default kept = kinetic run, comparable.
+    Kaplan tau_0 = --tau0-ps (default 38740 ps for wsi47) -> exchange 12 zeta(5) (T_e^5 - T_ph^5) per Kaplan
+                                                tau_0, i.e. a NORMAL-state tau_eph(T_c) = C_e/G(T_c) =
+                                                pi^2 tau_0 / (360 zeta(5)) = 1024 ps, the material's nominal
+                                                (Sidorova's 165 ps at 3.4 K scaled (3.4/1.85)^3; Sidorova's own
+                                                conversion tau_0 = 37.82 C_e/G(T_c); nominal_setup.md, range
+                                                32870-44610 ps). Runs before 2026-12-03 used the kinetic path's
+                                                pinned 11805 ps (C_e/G(T_c) = 312 ps, a kinetic-grid calibration,
+                                                not a literature value): pass --tau0-ps 11805.051 to reproduce them.
     tau_esc 100 ps                              wsi47 nominal (range 2-400 ps): GUESS
     Joule eta 69.6 (40.1 with the old N_0), keepout 6 xi (contacts T_e = T_b), --radius 0.5 xi     same as the kinetic path
     E_s(T, Delta), f_s(T, Delta), Delta = 3.0624 |psi| k_B T_c, |psi|_eq(t_b) = 0.5538      BCS formulas, no input
@@ -115,7 +122,35 @@ With no hits the modified TDGL at --ib-frac 1.0 slowly collapses and at 0.9 sett
     |psi|_eq(t_b)^2, Uqp_ex_eV = electron energy u_e (incl. condensation term) above the start, Uph_ex_eV = phonons)
     + Te/Tph max/min (K), cumulative E_dep (into the film), E_joule (exact, as run_coupled applies it), E_esc
     (trapezoid estimate per segment), resid = E_dep + E_joule - dU - E_esc (contact losses + estimate error),
-    substeps of the 2T stepper (cap 4000: a warning is printed). snaps/ also hold T_e and T_ph.
+    substeps of the 2T stepper (cap 4000: a warning is printed), belt_frac (click criterion below). snaps/ also
+    hold T_e and T_ph.
+
+Click criterion (vodolazov only; evaluated after every segment)
+  The "normal belt": the interior (y' more than 12 xi from either contact, wire sites) is cut into bands of 2 xi
+  along the current (y'); in each band, the area-weighted fraction of the strip width where |psi|^2 < 10 % of
+  psi2_ref, psi2_ref = median interior |psi|^2 of the settled, pre-hit state (stored in the checkpoint). belt_frac
+  = max over bands. Click = belt_frac >= 0.95; t_click = the end time (proton time) of the first segment where it
+  holds. Same definition as plot_window_runs.normal_width_series (band 2 xi, contact exclusion 12 xi, 10 %, 0.95),
+  except that its reference is the first snapshot (after segment 0) instead of the settled state.
+Early stop: --stop-after-click-ps S (default 20; 0 = never stop early) ends the run at the first segment end
+  >= t_click + S, status "done (click)". If belt_frac drops below 0.90 again before that (belt_lost; hysteresis, a click needs 0.95), the run is
+  NOT stopped early and continues to t_end. Re-running a finished command does nothing (the stop is re-checked
+  from the checkpoint before any segment). S may change between chunks (not part of the config).
+--light: snap_every = 0 (no snaps/), and (vodolazov) no hits.csv / mesh.npz; kept: timeseries.csv, summary.json,
+  config.json, run_args.txt, checkpoint.npz (~1 MB, needed for resume). For the kinetic path only snaps/ is dropped.
+summary.json (vodolazov; written when the run ends, not on a pause): click, t_click_ps, t_stop_ps, reason ("click"
+  = early stop / "t_end"), belt_lost, belt_max, belt_min_after_click, E_inj_eV (injected up to t_stop), E_dep_eV,
+  E_window_eV (all hits in [t_start, t_end)), Te_max_K (max over the run), ib_frac, I_b/I_dep in uA, cfg_hash,
+  git rev + dirty flag, sha1 of run_window.py and kinetic/materials.py, material fingerprint, segments, wall time
+  (all chunks) and mean wall per segment.
+Provenance
+  config.json / cfg_hash (vodolazov) include "material": the numerical parameters actually used (T_c, T_b, d,
+  rho/sigma, D_e, effective D_ph, N_0 / gamma_S, r_c, tau_eph(T_c) = C_e/G, p, tau_esc, density, Joule eta, xi,
+  lambda, TDGL tau_0, energy unit), rounded to 6 significant digits. A preset edited in kinetic/materials.py thus
+  changes the hash, and a resume with a different material (or --d-ph-nm2-ps) is refused.
+  run_args.txt records, at the start and at each restart, the git revision and dirty flag of Tmod_pyTDGL and the
+  sha1 of run_window.py and kinetic/materials.py (the dirty flag ignores untracked files, so the sha1s are what
+  pins the code). The kinetic path's config is unchanged (no fingerprint).
 """
 
 import argparse
@@ -135,14 +170,22 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 TAU0_KAPLAN_WSI47_DE05 = 11805.051   # ps; repo calibration (spatial.build_mesh) for wsi47 at dE 0.5 (0D test)
+TAU0_VODO_WSI47 = 38740.0            # ps; vodolazov nominal: C_e/G(T_c) = 1024 ps (Sidorova, nominal_setup.md)
 TAU_EE_WSI47_PS = 32.0               # 17.4 ps * 3.4 / 1.85: WSI's tau_ee at the same physical energy (0D test)
-RESUMABLE = ("t_end_ps", "wall_budget_min", "ckpt_every_seg", "snap_every", "outdir")   # may change on resume
-VODO_ONLY = ("model", "deposit", "e_frac", "vh_no_escape", "vh_no_contacts")          # not in the kinetic config
+RESUMABLE = ("t_end_ps", "wall_budget_min", "ckpt_every_seg", "snap_every", "outdir", "stop_after_click_ps",
+             "light")                                                                   # may change on resume
+VODO_ONLY = ("model", "deposit", "e_frac", "vh_no_escape", "vh_no_contacts", "d_ph_nm2_ps")  # not in the kinetic cfg
+# click criterion (same numbers as plot_window_runs.normal_width_series)
+BELT_BAND_XI = 2.0                   # band height along the current, xi
+BELT_CONTACT_XI = 12.0               # bands start this far from either contact, xi
+BELT_THRESH = 0.1                    # normal: |psi|^2 < BELT_THRESH x psi2_ref
+CLICK_BELT = 0.95                    # click: belt fraction >= this
+LOST_BELT = 0.90                     # after a click, the belt counts as lost only below this (hysteresis)
 TS_COLS = ("seg", "t_ps", "t_rel_ps", "n_hits", "E_seg_eV", "E_inj_eV", "frac", "gap_min", "gap_min_x_nm",
            "gap_min_y_nm", "psi2_min", "Uqp_ex_eV", "Uph_ex_eV", "wall_s")
 
 
-def parse():
+def parse(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--parquet", required=True, help="<run>/injections.parquet (RISQTutorial wire_field.py)")
     ap.add_argument("--strip", type=int, required=True)
@@ -157,7 +200,8 @@ def parse():
     ap.add_argument("--mesh", type=float, default=2.0, help="TDGL mesh edge, xi")
     ap.add_argument("--ec-mev", type=float, default=10.0, help="R1 split threshold E_c, meV (0 = no split)")
     ap.add_argument("--tau0-ps", type=float, default=None,
-                    help=f"pinned Kaplan tau_0, ps (default {TAU0_KAPLAN_WSI47_DE05} for wsi47 at dE 0.5)")
+                    help=f"pinned Kaplan tau_0, ps (wsi47 defaults: kinetic {TAU0_KAPLAN_WSI47_DE05} at dE 0.5, a "
+                         f"kinetic calibration; vodolazov {TAU0_VODO_WSI47}, i.e. C_e/G(T_c) = 1024 ps)")
     ap.add_argument("--dE", type=float, default=0.5, help="kinetic energy bin, k_B T_c")
     ap.add_argument("--ib-frac", type=float, required=True,
                     help="I_b as a fraction of the model's own uniform depairing current at the bath (1 = 100 %%; "
@@ -176,6 +220,11 @@ def parse():
     ap.add_argument("--wall-budget-min", type=float, default=110.0)
     ap.add_argument("--ckpt-every-seg", type=int, default=5)
     ap.add_argument("--snap-every", type=int, default=1, help="write snaps/ every N segments (0 = never)")
+    ap.add_argument("--light", action="store_true",
+                    help="campaign output: no snaps/ (snap_every = 0); vodolazov also no hits.csv / mesh.npz")
+    ap.add_argument("--stop-after-click-ps", type=float, default=20.0,
+                    help="vodolazov: end the run this long after t_click (belt_frac >= 0.95), status 'done (click)'; "
+                         "0 = never stop early")
     # ── --model vodolazov (see the "--model vodolazov" section of the docstring) ──
     ap.add_argument("--model", choices=("kinetic", "vodolazov"), default="kinetic",
                     help="kinetic (default): kinetic film model + pyTDGL; vodolazov: Vodolazov 2T heat + modified TDGL")
@@ -186,21 +235,101 @@ def parse():
                     help="vodolazov --deposit electron only: fraction of each hit's energy put into the electrons")
     ap.add_argument("--vh-no-escape", action="store_true", help="vodolazov, tests only: phonon escape off")
     ap.add_argument("--vh-no-contacts", action="store_true", help="vodolazov, tests only: contact T_e = T_b rule off")
-    a = ap.parse_args()
+    ap.add_argument("--d-ph-nm2-ps", type=float, default=None,
+                    help="vodolazov only: in-plane film phonon diffusivity D_ph, nm^2/ps, replacing the material's in "
+                         "the 2T stepper (default 0: Vodolazov neglects it)")
+    a = ap.parse_args(argv)
     if not a.ib_frac > 0:
         ap.error(f"--ib-frac must be > 0 (got {a.ib_frac})")
+    if a.d_ph_nm2_ps is not None and not a.d_ph_nm2_ps >= 0:
+        ap.error(f"--d-ph-nm2-ps must be >= 0 (got {a.d_ph_nm2_ps})")
+    if not a.stop_after_click_ps >= 0:
+        ap.error(f"--stop-after-click-ps must be >= 0 (got {a.stop_after_click_ps})")
+    if a.light:
+        a.snap_every = 0
     return a
 
 
-def git_rev(path):
+def git_info(path):
+    """(HEAD revision, dirty) of the repository at `path`; dirty ignores untracked files. (str(error), None) if git
+    fails."""
     try:
         rev = subprocess.run(["git", "-C", str(path), "rev-parse", "HEAD"], capture_output=True, text=True,
                              timeout=20).stdout.strip()
         dirty = subprocess.run(["git", "-C", str(path), "status", "--porcelain", "--untracked-files=no"],
                                capture_output=True, text=True, timeout=20).stdout.strip()
-        return rev + ("-dirty" if dirty else "")
+        return rev, bool(dirty)
     except Exception as e:                                               # noqa: BLE001
-        return f"unknown ({e})"
+        return f"unknown ({e})", None
+
+
+def git_rev(path):
+    rev, dirty = git_info(path)
+    return rev + ("-dirty" if dirty else "")
+
+
+def sha1_file(path):
+    try:
+        return hashlib.sha1(Path(path).read_bytes()).hexdigest()
+    except OSError as e:
+        return f"unreadable ({e})"
+
+
+def code_provenance():
+    """git revision / dirty flag of Tmod_pyTDGL and the sha1 of the two files that define a run's physics inputs."""
+    rev, dirty = git_info(HERE)
+    return dict(git_rev=rev, git_dirty=dirty, sha1_run_window=sha1_file(HERE / "run_window.py"),
+                sha1_materials=sha1_file(HERE / "kinetic" / "materials.py"))
+
+
+def provenance_line(p):
+    return (f"Tmod_pyTDGL {HERE}: git {p['git_rev']} dirty {p['git_dirty']}; sha1 run_window.py "
+            f"{p['sha1_run_window']}, kinetic/materials.py {p['sha1_materials']}")
+
+
+def material_fingerprint(mat, eta, D_ph_nm2_ps, sig=6):
+    """The numerical material parameters a vodolazov run actually uses (D_ph: the effective, overridden value; eta:
+    the Joule factor applied, 0 with --no-joule), rounded to `sig` significant digits (goes into the config hash)."""
+    from kinetic.materials import KB, EV
+
+    def r(x):
+        return None if x is None else float(f"{float(x):.{sig}g}")
+    N0 = mat.gamma_S / (np.pi**2 / 3 * KB**2) * EV / 1e6                # states / (eV cm^3)
+    return dict(name=mat.name, T_c_K=r(mat.T_c), T_b_K=r(mat.T_b), d_nm=r(mat.d_nm),
+                rho_uOhm_cm=r(1e8 / mat.sigma), D_e_nm2_ps=r(mat.D_e), D_ph_nm2_ps=r(D_ph_nm2_ps),
+                N0_per_eV_cm3=r(N0), gamma_S_J_m3K2=r(mat.gamma_S), r_c=r(mat.r_c),
+                tau_eph_Tc_ps=r(mat.tau_eph_at(mat.T_c)), p_eph=r(mat.p_eph), tau_esc_ps=r(mat.tau_esc_ps),
+                density_g_cm3=r(mat.density_g_cm3), joule_eta=r(eta), xi_nm=r(mat.xi_nm),
+                lambda_nm=r(mat.lambda_nm), tau0_tdgl_ps=r(mat.tau0_ps), energy_unit_eV=r(mat.energy_unit_eV))
+
+
+def belt_setup(sites, areas, sel=None, band_xi=BELT_BAND_XI, contact_excl_xi=BELT_CONTACT_XI):
+    """Static part of the click criterion (plot_window_runs.normal_width_series' banding): sites (N, 2) in xi
+    (y = sites[:, 1] along the current), areas (N,), sel (N,) bool (e.g. wire sites; default all)."""
+    y = sites[:, 1]
+    ymax = y.max()
+    interior = (y > contact_excl_xi) & (y < ymax - contact_excl_xi)
+    if sel is not None:
+        interior &= sel
+    edges = np.arange(contact_excl_xi, ymax - contact_excl_xi + 1e-9, band_xi)
+    band = np.digitize(y, edges) - 1
+    nb = len(edges) - 1
+    ok = interior & (band >= 0) & (band < nb)
+    b, a = band[ok], areas[ok]
+    return dict(ok=ok, b=b, a=a, nb=nb, a_band=np.bincount(b, a, minlength=nb), edges=edges)
+
+
+def belt_ref(bs, psi2):
+    """psi2_ref: the median interior |psi|^2 of a superconducting (pre-hit) state."""
+    return float(np.median(psi2[bs["ok"]]))
+
+
+def belt_fraction(bs, psi2, psi2_ref, thresh=BELT_THRESH):
+    """Max over bands of the area-weighted fraction of the band (the strip width) with |psi|^2 < thresh psi2_ref.
+    psi2 and psi2_ref in the same normalisation."""
+    normal = psi2[bs["ok"]] < thresh * psi2_ref
+    fb = np.bincount(bs["b"], bs["a"] * normal, minlength=bs["nb"]) / np.maximum(bs["a_band"], 1e-30)
+    return float(fb.max())
 
 
 def atomic_write(path, writer):
@@ -330,13 +459,14 @@ def write_ts(path, rows):
 
 VODO_EMAX = 10.0         # k_B T_c: the energy grid of the KineticMesh is not used by the 2T model (only beta, units)
 TS_COLS_VODO = TS_COLS[:-1] + ("Te_max_K", "Te_min_K", "Tph_max_K", "Tph_min_K", "E_dep_eV", "E_joule_eV",
-                               "E_esc_eV", "resid_eV", "substeps", "wall_s")
+                               "E_esc_eV", "resid_eV", "substeps", "belt_frac", "wall_s")
 
 
 def build_vodolazov(a, mat):
     """Static setup of the vodolazov path: the same device/mesh as build(), the bias scaled to the modified model's
     depairing current, a KineticMesh (units, Laplacians, c_ph, D_e, D_ph, tau_esc, contacts, wire) and the 2T
-    stepper with the Kaplan tau_0 pinned to --tau0-ps."""
+    stepper with the Kaplan tau_0 pinned to --tau0-ps and D_ph replaced by --d-ph-nm2-ps (km.D_ph only: it enters
+    the 2T stepper as a multiplicative conductivity, vodolazov_heat.rates, so 0 is safe)."""
     import jax.numpy as jnp
     import tdgl
     from tdgl.geometry import box
@@ -374,6 +504,8 @@ def build_vodolazov(a, mat):
                        **mat.mesh_kwargs())
     tauK_repo = tau / km.time_scale
     km = km._replace(time_scale=float(tau / a.tau0_ps))               # the pinned Kaplan tau_0 (as the kinetic path)
+    D_ph_mat = float(km.D_ph)
+    km = km._replace(D_ph=float(a.d_ph_nm2_ps * tau / xi**2))           # --d-ph-nm2-ps (nm^2/ps -> xi^2 / tau_0)
     stepper = VH.make_stepper(km, contacts=not a.vh_no_contacts, escape=not a.vh_no_escape)
     units = B.Units.of(mat, km)
     eta = 0.0 if a.no_joule else mat.detector_class(T_b=mat.T_b, oxide=False)["eta"]
@@ -381,7 +513,8 @@ def build_vodolazov(a, mat):
     return dict(device=device, solver=solver, ops=ops, sites=sites, areas=areas, N=N, inner=inner, km=km,
                 stepper=stepper, units=units, eta=eta, I_b=I_b, K0W=K0W, W=W, L=L, backend=backend,
                 I_dep=float(I_dep), phys_factor=float(VZ.physical_current_factor()), u=float(solver.u), mub=jnp.asarray(solver.mu_boundary), mesh_hash=mh.hexdigest(),
-                tauK_repo=float(tauK_repo), dep_ratio=float(dep_ratio), p0=float(VZ.equilibrium_abs_psi(tb)))
+                tauK_repo=float(tauK_repo), dep_ratio=float(dep_ratio), p0=float(VZ.equilibrium_abs_psi(tb)),
+                D_ph_mat=D_ph_mat)
 
 
 def deposit_density(sites, areas, xy, energy, radius, chunk=256):
@@ -415,14 +548,15 @@ def equilibrate_deposit(VH, cph15_w, Te, u_e, Tph_w, u_ph_w, d, q_w, iters=100):
     return T, VH.electron_energy(T, d), cph15_w * T**4
 
 
-def save_ckpt_vodo(out, S, psi, mu, st, t, seg, acc, cfg_hash, ndev):
+def save_ckpt_vodo(out, S, psi, mu, st, t, seg, acc, cfg_hash, ndev, code_sha1=""):
     def w(tmp):
         with open(tmp, "wb") as fh:
             np.savez(fh, psi=np.asarray(psi), mu=np.asarray(mu), Te=np.asarray(st.Te), u_e=np.asarray(st.u_e),
                      Tph=np.asarray(st.Tph), u_ph=np.asarray(st.u_ph), delta=np.asarray(st.delta),
                      state_t=np.float64(st.t), t=np.float64(t), seg=np.int64(seg),
                      **{k: np.float64(v) for k, v in acc.items()},
-                     cfg_hash=cfg_hash, mesh_hash=S["mesh_hash"], n_devices=np.int64(ndev), model="vodolazov")
+                     cfg_hash=cfg_hash, mesh_hash=S["mesh_hash"], n_devices=np.int64(ndev), model="vodolazov",
+                     sha1_run_window=code_sha1)
     atomic_write(out / "checkpoint.npz", w)
 
 
@@ -444,7 +578,9 @@ def main_vodolazov(a, t_wall0, out, stop_flag, mat, kTc_meV):
     if a.tau0_ps is None:
         if a.material != "wsi47":
             raise SystemExit("--tau0-ps has a default only for wsi47; give it explicitly")
-        a.tau0_ps = TAU0_KAPLAN_WSI47_DE05
+        a.tau0_ps = TAU0_VODO_WSI47
+    if a.d_ph_nm2_ps is None:
+        a.d_ph_nm2_ps = 0.0                                               # nominal: no in-plane phonon diffusion
     tau = mat.tau0_ps
     seg_T = a.seg_steps * a.dt
     seg_ps = seg_T * tau
@@ -455,8 +591,10 @@ def main_vodolazov(a, t_wall0, out, stop_flag, mat, kTc_meV):
     a.ec_mev = ec_given
     drop = RESUMABLE + ("ec_mev", "ee", "gamma")                          # not used by this path
     cfg = {k: v for k, v in vars(a).items() if k not in drop}
+    eta_used = 0.0 if a.no_joule else mat.detector_class(T_b=mat.T_b, oxide=False)["eta"]
+    mfp = material_fingerprint(mat, eta_used, a.d_ph_nm2_ps)
     cfg.update(E_max_grid=VODO_EMAX, parquet=str(Path(a.parquet).resolve()), n_hits_window=int(len(hits["t_ps"])),
-               E_window_eV=float(hits["E_meV"].sum() / 1e3))
+               E_window_eV=float(hits["E_meV"].sum() / 1e3), material_fingerprint=mfp)
     cfg_hash = hashlib.sha1(json.dumps(cfg, sort_keys=True).encode()).hexdigest()
     ckpt_path = out / "checkpoint.npz"
     resume = ckpt_path.exists()
@@ -464,7 +602,13 @@ def main_vodolazov(a, t_wall0, out, stop_flag, mat, kTc_meV):
         old = json.loads((out / "config.json").read_text())
         diff = {k: (old.get(k), cfg.get(k)) for k in set(old) | set(cfg) if old.get(k) != cfg.get(k)}
         if diff:
+            if "material_fingerprint" in diff:
+                fo, fn = diff.pop("material_fingerprint")
+                fo, fn = fo or {}, fn or {}
+                diff["material_fingerprint"] = {k: (fo.get(k), fn.get(k)) for k in set(fo) | set(fn)
+                                                if fo.get(k) != fn.get(k)}
             raise SystemExit(f"resume refused: physics configuration differs from {out}/config.json: {diff}")
+    prov = code_provenance()
 
     S = build_vodolazov(a, mat)
     km, units, sites, inner, N, areas = S["km"], S["units"], S["sites"], S["inner"], S["N"], S["areas"]
@@ -513,7 +657,8 @@ def main_vodolazov(a, t_wall0, out, stop_flag, mat, kTc_meV):
               f"|psi|_eq(t_b) {p0:.4f}; Kaplan tau_0 pinned {a.tau0_ps:.3f} ps (repo calibration on a dE {a.dE} grid: "
               f"{S['tauK_repo']:.3f} ps) -> normal-state tau_eph(T_c) "
               f"{np.pi**2 * a.tau0_ps / (360 * VH.ZETA5):.1f} ps; D_e {float(km.D_e):.4g} xi^2/tau_0, "
-              f"D_ph {float(km.D_ph):.4g} xi^2/tau_0, tau_esc {tau_esc * tau:.1f} ps{' (OFF)' if not esc_on else ''}, "
+              f"D_ph {float(km.D_ph):.4g} xi^2/tau_0 (--d-ph-nm2-ps {a.d_ph_nm2_ps}; material "
+              f"{S['D_ph_mat']:.4g}), tau_esc {tau_esc * tau:.1f} ps{' (OFF)' if not esc_on else ''}, "
               f"C_ph/C_e(T_b) {mat.ratio_ph_e_bath:.4f} (beta {km.g.beta:.5g}); contacts "
               f"{'OFF' if a.vh_no_contacts else 'T_e = T_b'}; I_b = {S['I_b'] / S['I_dep']:.4f} x I_dep,mod(t_b), "
               f"I_dep,mod = 0.5 x {S['dep_ratio']:.4f} I_ref; I_b = {S['I_b']:.4g} (device units); Joule eta {S['eta']:.3g}; deposit "
@@ -527,9 +672,22 @@ def main_vodolazov(a, t_wall0, out, stop_flag, mat, kTc_meV):
           f"{a.t_end_ps}) ps: {np.sum(hits['t_ps'] < a.t_end_ps)} hits, "
           f"{hits['E_meV'][hits['t_ps'] < a.t_end_ps].sum() / 1e3:.4f} eV; {n_seg_total} segments to t_end", flush=True)
 
+    bs = belt_setup(sites, areas, sel=np.isin(np.arange(N), widx))      # click criterion: wire sites, bands
+    print(f"click criterion: {bs['nb']} bands of {BELT_BAND_XI} xi over y' in [{BELT_CONTACT_XI}, "
+          f"{S['L'] - BELT_CONTACT_XI:.1f}] xi, normal = |psi|^2 < {BELT_THRESH} psi2_ref, click = belt >= {CLICK_BELT}; "
+          f"stop {a.stop_after_click_ps} ps after the click" + (" (never early)" if not a.stop_after_click_ps else "")
+          + (" ; --light" if a.light else ""), flush=True)
+
     ts_path = out / "timeseries.csv"
     stamp = time.strftime("%Y-%m-%d %H:%M:%S")
-    acc_keys = ("E_inj_eV", "E_dep_eV", "E_joule_eV", "E_esc_eV", "Ue0", "Uph0")
+    # energies; click state (t_click_ps nan = none, belt_lost 0/1, belt_min_after nan = no click yet); running
+    # Te max; psi2_ref of the click criterion; wall time of the earlier chunks
+    acc_keys = ("E_inj_eV", "E_dep_eV", "E_joule_eV", "E_esc_eV", "Ue0", "Uph0", "t_click_ps", "belt_lost",
+                "belt_max", "belt_min_after", "Te_max_K", "psi2_ref", "wall_s")
+    def ckpt():                                                            # wall_s: all chunks up to now
+        save_ckpt_vodo(out, S, psi, mu, st, t, seg, dict(acc, wall_s=acc["wall_s"] + time.time() - t_wall0),
+                       cfg_hash, ndev, code_sha1=prov["sha1_run_window"])
+
     if resume:
         ck = np.load(ckpt_path)
         if str(ck.get("model", "kinetic")) != "vodolazov":
@@ -542,6 +700,9 @@ def main_vodolazov(a, t_wall0, out, stop_flag, mat, kTc_meV):
         st = VH.V2TState(jnp.asarray(ck["Te"]), jnp.asarray(ck["u_e"]), jnp.asarray(ck["Tph"]),
                          jnp.asarray(ck["u_ph"]), float(ck["state_t"]), jnp.asarray(ck["delta"]))
         t, seg = float(ck["t"]), int(ck["seg"])
+        missing = [k for k in acc_keys if k not in ck.files]
+        if missing:
+            raise SystemExit(f"resume refused: checkpoint lacks {missing} (written by an older run_window.py)")
         acc = {k: float(ck[k]) for k in acc_keys}
         rows = []
         if ts_path.exists():
@@ -552,7 +713,11 @@ def main_vodolazov(a, t_wall0, out, stop_flag, mat, kTc_meV):
         with open(out / "run_args.txt", "a") as fh:
             fh.write(f"{stamp} RESTART at seg {seg} (t = {a.t_start_ps + seg * seg_ps:.4f} ps): t_end_ps "
                      f"{a.t_end_ps}, wall_budget_min {a.wall_budget_min}, ckpt_every_seg {a.ckpt_every_seg}, "
-                     f"devices {ndev}, host {os.uname().nodename}, pid {os.getpid()}, Tmod {git_rev(HERE)}\n")
+                     f"devices {ndev}, host {os.uname().nodename}, pid {os.getpid()}, stop_after_click_ps "
+                     f"{a.stop_after_click_ps}, light {a.light}; {provenance_line(prov)}\n")
+            if str(ck.get("sha1_run_window", "")) != prov["sha1_run_window"]:
+                fh.write("  WARNING: run_window.py differs from the one that wrote the checkpoint\n")
+                print("WARNING: run_window.py differs from the one that wrote the checkpoint", flush=True)
         print(f"resumed from {ckpt_path}: segment {seg}, t = {a.t_start_ps + seg * seg_ps:.4f} ps", flush=True)
     else:
         (out / "config.json").write_text(json.dumps(cfg, indent=1, sort_keys=True))
@@ -563,6 +728,7 @@ def main_vodolazov(a, t_wall0, out, stop_flag, mat, kTc_meV):
                 fh.write(f"  {k} = {v}\n")
             fh.write(f"  parquet (resolved) = {cfg['parquet']}\n")
             fh.write(f"git Tmod_pyTDGL {HERE}: {git_rev(HERE)}\n")
+            fh.write(f"code {provenance_line(prov)}\n")
             rt = HERE.parent / "RISQTutorial"
             fh.write(f"git RISQTutorial {rt}: {git_rev(rt)}\n")
             try:
@@ -572,13 +738,16 @@ def main_vodolazov(a, t_wall0, out, stop_flag, mat, kTc_meV):
                          f"{md.get(b'git_dirty', b'?').decode()}, source_run {md.get(b'source_run', b'?').decode()}\n")
             except Exception as e:                                         # noqa: BLE001
                 fh.write(f"parquet metadata: unreadable ({e})\n")
+            fh.write(f"material fingerprint: {json.dumps(mfp, sort_keys=True)}\n")
             fh.write(header + "\n")
-        hit_cols = ("seg", "t_ps", "x_strip_nm", "y_strip_nm", "x_glob_nm", "y_local_nm", "E_meV", "E_kin")
-        hit_tab = np.c_[seg_of, hits["t_ps"], hits["x_nm"], hits["y_nm"], hits["x_glob_nm"], hits["y_local_nm"],
-                        hits["E_meV"], Ek]
-        np.savetxt(out / "hits.csv", hit_tab, delimiter=",", header=",".join(hit_cols), comments="",
-                   fmt=["%d"] + ["%.10g"] * (len(hit_cols) - 1))
-        np.savez(out / "mesh.npz", sites=sites, triangles=S["device"].triangles, xi_nm=xi, inner=inner, areas=areas)
+        if not a.light:
+            hit_cols = ("seg", "t_ps", "x_strip_nm", "y_strip_nm", "x_glob_nm", "y_local_nm", "E_meV", "E_kin")
+            hit_tab = np.c_[seg_of, hits["t_ps"], hits["x_nm"], hits["y_nm"], hits["x_glob_nm"], hits["y_local_nm"],
+                            hits["E_meV"], Ek]
+            np.savetxt(out / "hits.csv", hit_tab, delimiter=",", header=",".join(hit_cols), comments="",
+                       fmt=["%d"] + ["%.10g"] * (len(hit_cols) - 1))
+            np.savez(out / "mesh.npz", sites=sites, triangles=S["device"].triangles, xi_nm=xi, inner=inner,
+                     areas=areas)
         write_ts_cols(ts_path, [], TS_COLS_VODO)
         # the bias alone in the modified TDGL at T_e = T_b everywhere, no hits (psi starts at the bath equilibrium)
         n_settle = int(round(a.settle_ps / tau / a.dt))
@@ -589,14 +758,18 @@ def main_vodolazov(a, t_wall0, out, stop_flag, mat, kTc_meV):
         st = VH.equilibrium(km, VH.gap_from_psi(jnp.abs(psi)[km.wire_idx]))
         t, seg = 0.0, 0
         Ue0, Uph0 = film_energy(st)
-        acc = dict(E_inj_eV=0.0, E_dep_eV=0.0, E_joule_eV=0.0, E_esc_eV=0.0, Ue0=Ue0, Uph0=Uph0)
-        save_ckpt_vodo(out, S, psi, mu, st, t, seg, acc, cfg_hash, ndev)
         mnp, p2 = np.asarray(mu), np.asarray(jnp.abs(psi) ** 2) / p0**2
+        acc = dict(E_inj_eV=0.0, E_dep_eV=0.0, E_joule_eV=0.0, E_esc_eV=0.0, Ue0=Ue0, Uph0=Uph0,
+                   t_click_ps=np.nan, belt_lost=0.0, belt_max=0.0, belt_min_after=np.nan, Te_max_K=mat.T_b,
+                   psi2_ref=belt_ref(bs, p2), wall_s=0.0)
+        ckpt()
         h = np.asarray(hist)
         print(f"settle {a.settle_ps} ps ({n_settle} steps): {time.time() - t1:.0f} s; frac "
               f"{(mnp[yp_band].mean() - mnp[ym_band].mean()) / V_normal:+.4f}, min|psi|^2/psi_eq^2 "
               f"{p2[inner].min():.4f}, mean|psi| over the last 10% of the settle changed by "
-              f"{(h[-1] - h[int(0.9 * len(h))]) / h[-1]:+.2e} (relative); checkpoint at segment 0", flush=True)
+              f"{(h[-1] - h[int(0.9 * len(h))]) / h[-1]:+.2e} (relative); click psi2_ref (median interior "
+              f"|psi|^2/psi_eq^2) {acc['psi2_ref']:.4f}, belt {belt_fraction(bs, p2, acc['psi2_ref']):.3f}; "
+              f"checkpoint at segment 0", flush=True)
 
     budget = 60.0 * a.wall_budget_min
     margin = 120.0
@@ -605,7 +778,16 @@ def main_vodolazov(a, t_wall0, out, stop_flag, mat, kTc_meV):
     ts_fh = open(ts_path, "a", newline="")
     tw = csv.writer(ts_fh)
     status = "done"
+
+    def stop_due():                                                        # early stop after the click
+        tc = acc["t_click_ps"]
+        return bool(a.stop_after_click_ps > 0 and np.isfinite(tc) and not acc["belt_lost"]
+                    and a.t_start_ps + seg * seg_ps >= tc + a.stop_after_click_ps - 1e-9)
+
     while seg < n_seg_total:
+        if stop_due():                                                     # e.g. a finished run started again
+            status = "done (click)"
+            break
         t_seg0 = time.time()
         sl = hits_of(seg)
         n_h = sl.stop - sl.start
@@ -658,12 +840,28 @@ def main_vodolazov(a, t_wall0, out, stop_flag, mat, kTc_meV):
         gap = gap_eq(Te)
         gi = np.where(inner, gap, np.inf)
         k = int(gi.argmin())
+        t_end_seg = a.t_start_ps + seg * seg_ps
+        belt = belt_fraction(bs, p2, acc["psi2_ref"])
+        acc["belt_max"] = max(acc["belt_max"], belt)
+        acc["Te_max_K"] = max(acc["Te_max_K"], float(Te.max()) * Tc)
+        if not np.isfinite(acc["t_click_ps"]):
+            if belt >= CLICK_BELT:
+                acc["t_click_ps"], acc["belt_min_after"] = t_end_seg, belt
+                print(f"  CLICK at t = {t_end_seg:.4f} ps: belt_frac {belt:.3f} >= {CLICK_BELT}"
+                      + (f"; stopping at t >= {t_end_seg + a.stop_after_click_ps:.4f} ps"
+                         if a.stop_after_click_ps else ""), flush=True)
+        else:
+            acc["belt_min_after"] = min(acc["belt_min_after"], belt)
+            if belt < LOST_BELT and not acc["belt_lost"]:
+                acc["belt_lost"] = 1.0
+                print(f"  BELT LOST at t = {t_end_seg:.4f} ps: belt_frac {belt:.3f} < {LOST_BELT}; no early stop, "
+                      "running to t_end", flush=True)
         dt_w = time.time() - t_seg0
-        row = (seg - 1, a.t_start_ps + seg * seg_ps, seg * seg_ps, n_h, E_seg, acc["E_inj_eV"],
+        row = (seg - 1, t_end_seg, seg * seg_ps, n_h, E_seg, acc["E_inj_eV"],
                (mnp[yp_band].mean() - mnp[ym_band].mean()) / V_normal, gi[k], sites[k, 0] * xi, sites[k, 1] * xi,
                float(p2[inner].min()), (Ue - acc["Ue0"]) * e_unit_eV, (Uph - acc["Uph0"]) * e_unit_eV,
                float(Te.max()) * Tc, float(Te.min()) * Tc, float(Tph.max()) * Tc, float(Tph.min()) * Tc,
-               acc["E_dep_eV"], acc["E_joule_eV"], acc["E_esc_eV"], resid, nsub, dt_w)
+               acc["E_dep_eV"], acc["E_joule_eV"], acc["E_esc_eV"], resid, nsub, belt, dt_w)
         tw.writerow([f"{v:.10g}" if isinstance(v, float) else v for v in row])
         ts_fh.flush()
         if a.snap_every and (seg - 1) % a.snap_every == 0:
@@ -674,11 +872,14 @@ def main_vodolazov(a, t_wall0, out, stop_flag, mat, kTc_meV):
               f"frac {row[6]:+.3f}, min gap_eq(T_e) {row[7]:.4f} at ({row[8]:.0f}, {row[9]:.0f}) nm, min|psi|^2 "
               f"{row[10]:.4f}, U_e {row[11]:.4f} U_ph {row[12]:.4f} eV, T_e max {row[13]:.3f} K, T_ph max "
               f"{row[15]:.3f} K, esc {acc['E_esc_eV']:.4f} joule {acc['E_joule_eV']:.4f} resid {resid:+.2e} eV, "
-              f"{nsub} substeps, {dt_w:.1f} s", flush=True)
+              f"{nsub} substeps, belt {belt:.3f}, {dt_w:.1f} s", flush=True)
         if nsub >= 4000:
             print("WARNING: the 2T stepper hit its sub-step cap (4000): this segment's heat step did not reach "
                   "the segment end (kinetic.vodolazov_heat max_sub)", flush=True)
         seg_times.append(dt_w)
+        if stop_due():
+            status = "done (click)"
+            break
         if seg >= n_seg_total:
             break
         est = max(seg_times[-3:]) if len(seg_times) > 1 else seg_times[-1]
@@ -687,18 +888,45 @@ def main_vodolazov(a, t_wall0, out, stop_flag, mat, kTc_meV):
             status = "paused"
             break
         if a.ckpt_every_seg and seg - last_ckpt >= a.ckpt_every_seg:
-            save_ckpt_vodo(out, S, psi, mu, st, t, seg, acc, cfg_hash, ndev)
+            ckpt()
             last_ckpt = seg
     ts_fh.close()
-    save_ckpt_vodo(out, S, psi, mu, st, t, seg, acc, cfg_hash, ndev)
+    ckpt()
     t_now = a.t_start_ps + seg * seg_ps
     wall = time.time() - t_wall0
     if status == "paused":
         why = f"signal {stop_flag['sig']}" if stop_flag["sig"] is not None else "wall budget"
         print(f"paused at t = {t_now:.4f} ps (segment {seg} of {n_seg_total}; {why}); wall {wall:.0f} s; "
               f"checkpoint {ckpt_path}. Re-run the same command to continue.", flush=True)
+    elif status == "done (click)":
+        print(f"done (click): t = {t_now:.4f} ps >= t_click {acc['t_click_ps']:.4f} + {a.stop_after_click_ps} ps "
+              f"(segment {seg}); wall {wall:.0f} s", flush=True)
     else:
         print(f"done: t = {t_now:.4f} ps >= t_end {a.t_end_ps} ps (segment {seg}); wall {wall:.0f} s", flush=True)
+    if status != "paused":
+        walls = []
+        with open(ts_path, newline="") as fh:
+            for r in csv.DictReader(fh):
+                walls.append(float(r["wall_s"]))
+        tc = acc["t_click_ps"]
+        summ = dict(click=bool(np.isfinite(tc)), t_click_ps=float(tc) if np.isfinite(tc) else None,
+                    t_stop_ps=t_now, reason="click" if status == "done (click)" else "t_end",
+                    belt_lost=bool(acc["belt_lost"]), belt_max=acc["belt_max"],
+                    belt_min_after_click=None if not np.isfinite(acc["belt_min_after"]) else acc["belt_min_after"],
+                    stop_after_click_ps=a.stop_after_click_ps, t_start_ps=a.t_start_ps, t_end_ps=a.t_end_ps,
+                    E_inj_eV=acc["E_inj_eV"], E_dep_eV=acc["E_dep_eV"],
+                    E_window_eV=float(hits["E_meV"][hits["t_ps"] < a.t_end_ps].sum() / 1e3),
+                    E_joule_eV=acc["E_joule_eV"], E_esc_eV=acc["E_esc_eV"], Te_max_K=acc["Te_max_K"],
+                    ib_frac=a.ib_frac, I_b_uA=S["I_b"] * _s * S["phys_factor"],
+                    I_dep_uA=S["I_dep"] * _s * S["phys_factor"], model="vodolazov", deposit=a.deposit,
+                    tau0_ps=a.tau0_ps, d_ph_nm2_ps=a.d_ph_nm2_ps, psi2_ref=acc["psi2_ref"], cfg_hash=cfg_hash,
+                    git_rev=prov["git_rev"], git_dirty=prov["git_dirty"], sha1_run_window=prov["sha1_run_window"],
+                    sha1_materials=prov["sha1_materials"], material_fingerprint=mfp, segments=seg,
+                    seg_ps=seg_ps, wall_s=acc["wall_s"] + wall, wall_per_seg_s=float(np.mean(walls)) if walls else None,
+                    host=os.uname().nodename, finished=time.strftime("%Y-%m-%d %H:%M:%S"))
+        atomic_write(out / "summary.json", lambda tmp: Path(tmp).write_text(json.dumps(summ, indent=1)))
+        print(f"summary: click {summ['click']}, t_click {summ['t_click_ps']}, t_stop {t_now:.4f} ps, reason "
+              f"{summ['reason']}, belt_lost {summ['belt_lost']} -> {out / 'summary.json'}", flush=True)
     with open(out / "run_args.txt", "a") as fh:
         fh.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {status.upper()} at seg {seg} (t = {t_now:.4f} ps), "
                  f"wall {wall:.0f} s\n")
@@ -738,10 +966,6 @@ def main():
     if a.material not in PRESETS:
         raise SystemExit(f"unknown material {a.material}; one of {sorted(PRESETS)}")
     mat = PRESETS[a.material]
-    if a.tau0_ps is None:
-        if a.material != "wsi47" or a.dE != 0.5:
-            raise SystemExit("--tau0-ps has a default only for wsi47 at dE 0.5; give it explicitly")
-        a.tau0_ps = TAU0_KAPLAN_WSI47_DE05
     if a.ee and mat.tau_ee_ps is None and a.material != "wsi47":
         raise SystemExit(f"{a.material} has no tau_ee; --ee only knows the wsi47 fill-in value")
     kTc_meV = 1e3 * B.KB * mat.T_c / B.EV
@@ -751,8 +975,12 @@ def main():
 
     if a.model == "vodolazov":
         return main_vodolazov(a, t_wall0, out, stop_flag, mat, kTc_meV)
-    if a.deposit is not None or a.e_frac != 1.0 or a.vh_no_escape or a.vh_no_contacts:
-        raise SystemExit("--deposit / --e-frac / --vh-* belong to --model vodolazov")
+    if a.deposit is not None or a.e_frac != 1.0 or a.vh_no_escape or a.vh_no_contacts or a.d_ph_nm2_ps is not None:
+        raise SystemExit("--deposit / --e-frac / --vh-* / --d-ph-nm2-ps belong to --model vodolazov")
+    if a.tau0_ps is None:                                                  # the kinetic calibration (not vodolazov's)
+        if a.material != "wsi47" or a.dE != 0.5:
+            raise SystemExit("--tau0-ps has a default only for wsi47 at dE 0.5; give it explicitly")
+        a.tau0_ps = TAU0_KAPLAN_WSI47_DE05
 
     hits = prepare_hits(a, kTc_meV)
     E_max = emax_rule(hits, kTc_meV, a.dE)
@@ -836,8 +1064,8 @@ def main():
         with open(out / "run_args.txt", "a") as fh:
             fh.write(f"{stamp} RESTART at seg {seg} (t = {a.t_start_ps + seg * seg_ps:.4f} ps): t_end_ps "
                      f"{a.t_end_ps}, wall_budget_min {a.wall_budget_min}, ckpt_every_seg {a.ckpt_every_seg}, "
-                     f"devices {ndev}, host {os.uname().nodename}, pid {os.getpid()}, "
-                     f"Tmod {git_rev(HERE)}\n")
+                     f"devices {ndev}, host {os.uname().nodename}, pid {os.getpid()}; "
+                     f"{provenance_line(code_provenance())}\n")
         print(f"resumed from {ckpt_path}: segment {seg}, t = {a.t_start_ps + seg * seg_ps:.4f} ps", flush=True)
     else:
         (out / "config.json").write_text(json.dumps(cfg, indent=1, sort_keys=True))
@@ -848,6 +1076,7 @@ def main():
                 fh.write(f"  {k} = {v}\n")
             fh.write(f"  E_max = {E_max}\n  parquet (resolved) = {cfg['parquet']}\n")
             fh.write(f"git Tmod_pyTDGL {HERE}: {git_rev(HERE)}\n")
+            fh.write(f"code {provenance_line(code_provenance())}\n")
             rt = HERE.parent / "RISQTutorial"
             fh.write(f"git RISQTutorial {rt}: {git_rev(rt)}\n")
             try:
