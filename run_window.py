@@ -136,6 +136,16 @@ Early stop: --stop-after-click-ps S (default 20; 0 = never stop early) ends the 
   >= t_click + S, status "done (click)". If belt_frac drops below 0.90 again before that (belt_lost; hysteresis, a click needs 0.95), the run is
   NOT stopped early and continues to t_end. Re-running a finished command does nothing (the stop is re-checked
   from the checkpoint before any segment). S may change between chunks (not part of the config).
+--settle-cache DIR (vodolazov only): the bias-only settle (VZ.run, hits / 2T model / window position not involved)
+  is read from DIR/settle_<key>.npz if present, else computed and written there (tmp + rename: racing jobs write
+  identical files). key = sha1 of settle_key_fields(): the operator arrays, psi/mu start and boundary bias actually
+  passed to VZ.run (i.e. mesh, device in xi units, I_b), t_b, u, dt, n_settle (settle_ps / TDGL tau_0), backend,
+  sha1 of kinetic/vodolazov.py and tdgl/solver/jax_solver.py, jax/klujax versions, plus readable copies (width,
+  length, mesh, ib_frac, material xi/lambda/d/T_c/T_b). The file stores psi, mu, the |psi| history, the key fields
+  and a content sha1; a mismatch is reported and the settle recomputed (and the file replaced). The 2T bath state,
+  energies and psi2_ref are always rebuilt from the loaded psi, so a cached run is bitwise the in-process one. Where
+  the settle came from (and the key) is in config.json["settle"] and run_args.txt; neither the option nor that
+  entry enters cfg_hash or the resume comparison.
 --light: snap_every = 0 (no snaps/), and (vodolazov) no hits.csv / mesh.npz; kept: timeseries.csv, summary.json,
   config.json, run_args.txt, checkpoint.npz (~1 MB, needed for resume). For the kinetic path only snaps/ is dropped.
 summary.json (vodolazov; written when the run ends, not on a pause): click, t_click_ps, t_stop_ps, reason ("click"
@@ -173,7 +183,7 @@ TAU0_KAPLAN_WSI47_DE05 = 11805.051   # ps; repo calibration (spatial.build_mesh)
 TAU0_VODO_WSI47 = 38740.0            # ps; vodolazov nominal: C_e/G(T_c) = 1024 ps (Sidorova, nominal_setup.md)
 TAU_EE_WSI47_PS = 32.0               # 17.4 ps * 3.4 / 1.85: WSI's tau_ee at the same physical energy (0D test)
 RESUMABLE = ("t_end_ps", "wall_budget_min", "ckpt_every_seg", "snap_every", "outdir", "stop_after_click_ps",
-             "light")                                                                   # may change on resume
+             "light", "settle_cache")                                                   # may change on resume
 VODO_ONLY = ("model", "deposit", "e_frac", "vh_no_escape", "vh_no_contacts", "d_ph_nm2_ps")  # not in the kinetic cfg
 # click criterion (same numbers as plot_window_runs.normal_width_series)
 BELT_BAND_XI = 2.0                   # band height along the current, xi
@@ -238,6 +248,8 @@ def parse(argv=None):
     ap.add_argument("--d-ph-nm2-ps", type=float, default=None,
                     help="vodolazov only: in-plane film phonon diffusivity D_ph, nm^2/ps, replacing the material's in "
                          "the 2T stepper (default 0: Vodolazov neglects it)")
+    ap.add_argument("--settle-cache", default=None, metavar="DIR",
+                    help="vodolazov only: reuse / store the bias-only settle as DIR/settle_<key>.npz (see doc)")
     a = ap.parse_args(argv)
     if not a.ib_frac > 0:
         ap.error(f"--ib-frac must be > 0 (got {a.ib_frac})")
@@ -560,6 +572,80 @@ def save_ckpt_vodo(out, S, psi, mu, st, t, seg, acc, cfg_hash, ndev, code_sha1="
     atomic_write(out / "checkpoint.npz", w)
 
 
+SETTLE_CACHE_VERSION = 1
+
+
+def _arrays_sha1(*arrays):
+    h = hashlib.sha1()
+    for x in arrays:
+        x = np.ascontiguousarray(np.asarray(x))
+        h.update(f"{x.dtype.str}{x.shape}".encode())
+        h.update(x.tobytes())
+    return h.hexdigest()
+
+
+def settle_key_fields(a, mat, S, VO, n_settle, psi0, mu0):
+    """Everything VZ.run(VO, psi0, mu0, T_b, mub, u, dt, n_settle, backend) depends on (the vodolazov settle): the
+    operator arrays, start state and boundary bias actually passed (inputs_sha1: covers the mesh, the device in xi
+    units incl. lambda / d, and I_b), the scalars, and the code (kinetic/vodolazov.py, tdgl jax_solver, jax/klujax
+    versions). The readable fields (geometry, material subset, ib_frac, settle_ps) are redundant with these but make
+    the stored key checkable by eye. Nothing of the hits, the 2T model or the window position enters."""
+    import importlib.metadata as md
+    from tdgl.solver import jax_solver as JS
+
+    def ver(p):
+        try:
+            return md.version(p)
+        except Exception:                                                  # noqa: BLE001
+            return None
+    sp = lambda m: [m.data, m.indices]                                    # noqa: E731 (BCOO)
+    return dict(
+        version=SETTLE_CACHE_VERSION, model="vodolazov", mesh_hash=S["mesh_hash"], width_nm=a.width_nm,
+        length_nm=a.length_nm, mesh=a.mesh, material=mat.name, xi_nm=float(mat.xi_nm),
+        lambda_nm=float(mat.lambda_nm), d_nm=float(mat.d_nm), T_c_K=float(mat.T_c), T_b_K=float(mat.T_b),
+        t_b=float(mat.Tb), tau0_tdgl_ps=float(mat.tau0_ps), ib_frac=a.ib_frac, I_b=float(S["I_b"]),
+        settle_ps=a.settle_ps, dt=a.dt, n_settle=int(n_settle), u=float(S["u"]), p0=float(S["p0"]),
+        backend=S["backend"],
+        inputs_sha1=_arrays_sha1(psi0, mu0, S["mub"], *sp(VO.psi_lap), *sp(VO.psi_grad), *sp(VO.div),
+                                 *sp(VO.mu_bdry), VO.Ai, VO.Aj, VO.Ax, VO.areas, VO.e0, VO.e1, VO.pin),
+        sha1_vodolazov=sha1_file(HERE / "kinetic" / "vodolazov.py"), sha1_jax_solver=sha1_file(JS.__file__),
+        jax=ver("jax"), jaxlib=ver("jaxlib"), klujax=ver("klujax"))
+
+
+def settle_key(fields):
+    return hashlib.sha1(json.dumps(fields, sort_keys=True).encode()).hexdigest()
+
+
+def settle_cache_load(path, fields, N):
+    """(psi, mu, hist) from a settle cache file, or (None, reason) if it is unreadable or does not match."""
+    try:
+        with np.load(path) as z:
+            stored = json.loads(str(z["key_fields"]))
+            psi, mu, hist = z["psi"], z["mu"], z["hist"]
+            content = str(z["content_sha1"])
+    except Exception as e:                                                 # noqa: BLE001
+        return None, f"unreadable ({type(e).__name__}: {e})"
+    if stored != fields:
+        bad = sorted(k for k in set(stored) | set(fields) if stored.get(k) != fields.get(k))
+        return None, f"key fields differ: {bad}"
+    if psi.shape != (N,) or mu.shape != (N,):
+        return None, f"shape {psi.shape} / {mu.shape}, expected ({N},)"
+    if _arrays_sha1(psi, mu, hist) != content:
+        return None, "content sha1 mismatch (file altered or corrupt)"
+    return (psi, mu, hist), None
+
+
+def settle_cache_save(path, fields, psi, mu, hist):
+    """Atomic (tmp + rename in the same directory): two jobs racing on the same key write identical files."""
+    psi, mu, hist = np.asarray(psi), np.asarray(mu), np.asarray(hist)
+
+    def w(tmp):
+        with open(tmp, "wb") as fh:
+            np.savez(fh, psi=psi, mu=mu, hist=hist, key_fields=json.dumps(fields, sort_keys=True),
+                     key=settle_key(fields), content_sha1=_arrays_sha1(psi, mu, hist))
+    atomic_write(path, w)
+
+
 def main_vodolazov(a, t_wall0, out, stop_flag, mat, kTc_meV):
     import jax
     import jax.numpy as jnp
@@ -600,6 +686,7 @@ def main_vodolazov(a, t_wall0, out, stop_flag, mat, kTc_meV):
     resume = ckpt_path.exists()
     if resume:
         old = json.loads((out / "config.json").read_text())
+        old.pop("settle", None)                                           # provenance of the settle, not physics
         diff = {k: (old.get(k), cfg.get(k)) for k in set(old) | set(cfg) if old.get(k) != cfg.get(k)}
         if diff:
             if "material_fingerprint" in diff:
@@ -720,7 +807,6 @@ def main_vodolazov(a, t_wall0, out, stop_flag, mat, kTc_meV):
                 print("WARNING: run_window.py differs from the one that wrote the checkpoint", flush=True)
         print(f"resumed from {ckpt_path}: segment {seg}, t = {a.t_start_ps + seg * seg_ps:.4f} ps", flush=True)
     else:
-        (out / "config.json").write_text(json.dumps(cfg, indent=1, sort_keys=True))
         with open(out / "run_args.txt", "w") as fh:
             fh.write(f"{stamp} START  host {os.uname().nodename}, pid {os.getpid()}, devices {ndev}\n")
             fh.write(f"command: {' '.join(sys.argv)}\n")
@@ -750,11 +836,40 @@ def main_vodolazov(a, t_wall0, out, stop_flag, mat, kTc_meV):
                      areas=areas)
         write_ts_cols(ts_path, [], TS_COLS_VODO)
         # the bias alone in the modified TDGL at T_e = T_b everywhere, no hits (psi starts at the bath equilibrium)
+        # (--settle-cache: the same psi, mu, hist read from DIR/settle_<key>.npz; everything below is recomputed)
         n_settle = int(round(a.settle_ps / tau / a.dt))
         t1 = time.time()
         VO = VZ.VodolazovOps(S["ops"])
-        psi, mu, hist = VZ.run(VO, jnp.asarray(S["solver"].psi_init) * p0, jnp.asarray(S["solver"].mu_init),
-                               jnp.full(N, tb), S["mub"], S["u"], a.dt, n_settle, backend=S["backend"])
+        psi0, mu0 = jnp.asarray(S["solver"].psi_init) * p0, jnp.asarray(S["solver"].mu_init)
+        skf = settle_key_fields(a, mat, S, VO, n_settle, psi0, mu0)
+        skey = settle_key(skf)
+        loaded, sfile = None, None
+        if a.settle_cache is not None:
+            sdir = Path(a.settle_cache)
+            sdir.mkdir(parents=True, exist_ok=True)
+            sfile = sdir / f"settle_{skey}.npz"
+            if sfile.exists():
+                loaded, why = settle_cache_load(sfile, skf, N)
+                if loaded is None:
+                    print(f"WARNING: settle cache {sfile} rejected ({why}); recomputing and overwriting it",
+                          flush=True)
+        if loaded is not None:
+            psi, mu, hist = (jnp.asarray(x) for x in loaded)
+            settle_src = "cache"
+            print(f"settle: loaded from cache {sfile}", flush=True)
+        else:
+            psi, mu, hist = VZ.run(VO, psi0, mu0, jnp.full(N, tb), S["mub"], S["u"], a.dt, n_settle,
+                                   backend=S["backend"])
+            jax.block_until_ready((psi, mu, hist))                        # (async dispatch: for wall_s)
+            settle_src = "computed"
+            if sfile is not None:
+                settle_cache_save(sfile, skf, psi, mu, hist)
+                settle_src = "computed, cache written"
+        sinfo = dict(source=settle_src, key=skey, file=str(sfile.resolve()) if sfile is not None else None,
+                     wall_s=round(time.time() - t1, 1))
+        (out / "config.json").write_text(json.dumps(dict(cfg, settle=sinfo), indent=1, sort_keys=True))
+        with open(out / "run_args.txt", "a") as fh:                        # "settle" is not in cfg_hash
+            fh.write(f"settle: {settle_src}, key {skey}, file {sinfo['file']}, {sinfo['wall_s']} s\n")
         st = VH.equilibrium(km, VH.gap_from_psi(jnp.abs(psi)[km.wire_idx]))
         t, seg = 0.0, 0
         Ue0, Uph0 = film_energy(st)
@@ -764,7 +879,7 @@ def main_vodolazov(a, t_wall0, out, stop_flag, mat, kTc_meV):
                    psi2_ref=belt_ref(bs, p2), wall_s=0.0)
         ckpt()
         h = np.asarray(hist)
-        print(f"settle {a.settle_ps} ps ({n_settle} steps): {time.time() - t1:.0f} s; frac "
+        print(f"settle {a.settle_ps} ps ({n_settle} steps, {settle_src}, key {skey[:12]}): {time.time() - t1:.0f} s; frac "
               f"{(mnp[yp_band].mean() - mnp[ym_band].mean()) / V_normal:+.4f}, min|psi|^2/psi_eq^2 "
               f"{p2[inner].min():.4f}, mean|psi| over the last 10% of the settle changed by "
               f"{(h[-1] - h[int(0.9 * len(h))]) / h[-1]:+.2e} (relative); click psi2_ref (median interior "
@@ -975,8 +1090,9 @@ def main():
 
     if a.model == "vodolazov":
         return main_vodolazov(a, t_wall0, out, stop_flag, mat, kTc_meV)
-    if a.deposit is not None or a.e_frac != 1.0 or a.vh_no_escape or a.vh_no_contacts or a.d_ph_nm2_ps is not None:
-        raise SystemExit("--deposit / --e-frac / --vh-* / --d-ph-nm2-ps belong to --model vodolazov")
+    if (a.deposit is not None or a.e_frac != 1.0 or a.vh_no_escape or a.vh_no_contacts or a.d_ph_nm2_ps is not None
+            or a.settle_cache is not None):
+        raise SystemExit("--deposit / --e-frac / --vh-* / --d-ph-nm2-ps / --settle-cache belong to --model vodolazov")
     if a.tau0_ps is None:                                                  # the kinetic calibration (not vodolazov's)
         if a.material != "wsi47" or a.dE != 0.5:
             raise SystemExit("--tau0-ps has a default only for wsi47 at dE 0.5; give it explicitly")
