@@ -264,11 +264,15 @@ def parse(argv=None):
 
 def git_info(path):
     """(HEAD revision, dirty) of the repository at `path`; dirty ignores untracked files. (str(error), None) if git
-    fails."""
+    fails. safe.directory=*: inside a container (or on another site) the repo may be owned by another uid, and git
+    then refuses with "dubious ownership" and prints nothing on stdout."""
+    git = ["git", "-c", "safe.directory=*", "-C", str(path)]
     try:
-        rev = subprocess.run(["git", "-C", str(path), "rev-parse", "HEAD"], capture_output=True, text=True,
-                             timeout=20).stdout.strip()
-        dirty = subprocess.run(["git", "-C", str(path), "status", "--porcelain", "--untracked-files=no"],
+        r = subprocess.run(git + ["rev-parse", "HEAD"], capture_output=True, text=True, timeout=20)
+        rev = r.stdout.strip()
+        if r.returncode != 0 or not rev:
+            return f"unknown ({r.stderr.strip().splitlines()[-1] if r.stderr.strip() else f'rc {r.returncode}'})", None
+        dirty = subprocess.run(git + ["status", "--porcelain", "--untracked-files=no"],
                                capture_output=True, text=True, timeout=20).stdout.strip()
         return rev, bool(dirty)
     except Exception as e:                                               # noqa: BLE001
